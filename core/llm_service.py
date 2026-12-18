@@ -1,0 +1,181 @@
+"""Ollama-backed LLM service for structured resume extraction.
+
+Builds the extraction prompt, calls the local Ollama model in JSON mode, and
+repairs/parses the response. Parsing helpers are pure functions so they can be
+unit tested without a live model. If Ollama is unreachable or every attempt
+returns unusable JSON, a clear LLMError is raised (V1 has no offline fallback).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from config import settings
+
+PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "resume_extraction.txt"
+
+EXPECTED_KEYS = {
+    "technical_skills",
+    "soft_skills",
+    "experience",
+    "education",
+    "projects",
+    "certifications",
+}
+
+RETRY_INSTRUCTION = (
+    "Your previous response was not valid JSON matching the required resume schema. "
+    "Return ONLY the JSON object, nothing else."
+)
+
+THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
+TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+
+CONNECTION_HINTS = ("connect", "refused", "unreachable", "timed out", "timeout", "connection")
+
+
+class LLMError(RuntimeError):
+    """Raised when the LLM cannot be reached or keeps returning invalid JSON."""
+
+
+def load_prompt_template() -> str:
+    return PROMPT_PATH.read_text(encoding="utf-8")
+
+
+def build_extraction_prompt(resume_text: str) -> str:
+    return load_prompt_template().replace("__RESUME_TEXT__", resume_text)
+
+
+def get_client():
+    import ollama
+
+    return ollama.Client(host=settings.OLLAMA_HOST, timeout=settings.LLM_TIMEOUT_SECONDS)
+
+
+def _chat(messages: list[dict]) -> str:
+    options = {
+        "temperature": settings.LLM_TEMPERATURE,
+        "num_predict": settings.LLM_MAX_TOKENS,
+    }
+    kwargs = {} if settings.LLM_THINK else {"think": False}
+    try:
+        response = get_client().chat(
+            model=settings.OLLAMA_MODEL,
+            messages=messages,
+            format="json",
+            options=options,
+            **kwargs,
+        )
+    except TypeError:
+        response = get_client().chat(
+            model=settings.OLLAMA_MODEL,
+            messages=messages,
+            format="json",
+            options=options,
+        )
+    message = getattr(response, "message", None)
+    content = getattr(message, "content", None)
+    if content is None and isinstance(response, dict):
+        content = response.get("message", {}).get("content")
+    return content or ""
+
+
+def _loads_lenient(candidate: str) -> dict | None:
+    try:
+        cleaned = TRAILING_COMMA_RE.sub(r"\1", candidate.strip())
+        data = json.loads(cleaned)
+    except (json.JSONDecodeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _scan_balanced_object(text: str, start: int) -> str | None:
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : index + 1]
+    return None
+
+
+def extract_json_object(text: str) -> dict | None:
+    """Return the first JSON object found in a raw LLM response.
+
+    Tolerates markdown code fences, <think> blocks, prose around the JSON,
+    and trailing commas. Returns None when no valid JSON object is present.
+    """
+    if not text:
+        return None
+    cleaned = THINK_BLOCK_RE.sub("", text).strip()
+    candidates: list[str] = [match.group(1) for match in FENCE_RE.finditer(cleaned)]
+    candidates.append(cleaned)
+    first_brace = cleaned.find("{")
+    if first_brace != -1:
+        scanned = _scan_balanced_object(cleaned, first_brace)
+        if scanned:
+            candidates.append(scanned)
+    for candidate in candidates:
+        data = _loads_lenient(candidate)
+        if data is not None:
+            return data
+    return None
+
+
+def _has_expected_keys(data: dict) -> bool:
+    return any(key in data for key in EXPECTED_KEYS)
+
+
+def _connection_message(error: Exception) -> str:
+    text = str(error).lower()
+    if isinstance(error, (ConnectionError, TimeoutError, OSError)) or any(
+        hint in text for hint in CONNECTION_HINTS
+    ):
+        return (
+            f"Cannot reach Ollama at {settings.OLLAMA_HOST}. Start it with `ollama serve` "
+            f"and make sure the model is available: `ollama run {settings.OLLAMA_MODEL}`."
+        )
+    return f"Ollama call failed: {error}"
+
+
+def extract_resume_profile(resume_text: str) -> dict:
+    """Ask the model for the structured resume JSON, retrying on invalid output.
+
+    Raises LLMError when Ollama is unreachable, or when every attempt returns
+    JSON that is missing the expected resume keys.
+    """
+    messages: list[dict] = [{"role": "user", "content": build_extraction_prompt(resume_text)}]
+    last_raw = ""
+    for _ in range(settings.MAX_EXTRACTION_ATTEMPTS):
+        try:
+            last_raw = _chat(messages)
+        except Exception as error:
+            raise LLMError(_connection_message(error)) from error
+        data = extract_json_object(last_raw)
+        if data is not None and _has_expected_keys(data):
+            return data
+        messages.append({"role": "assistant", "content": last_raw})
+        messages.append({"role": "user", "content": RETRY_INSTRUCTION})
+    snippet = last_raw[:300].replace("\n", " ")
+    raise LLMError(
+        f"LLM did not return valid resume JSON after {settings.MAX_EXTRACTION_ATTEMPTS} "
+        f"attempts. Last output: {snippet!r}"
+    )
