@@ -1,0 +1,11 @@
+Sample job description placeholder.
+
+Title: Senior Python Developer
+Company: Example Corp
+
+Requirements:
+- 5+ years of Python experience
+- Experience with FastAPI / Flask
+- Strong SQL and database design skills
+- Familiarity with Docker and CI/CD
+- LLM / RAG experience a plus

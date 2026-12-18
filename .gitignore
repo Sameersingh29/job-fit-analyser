@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Testing / tooling
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Env / secrets
+.env
+.env.*
+
+# Sample data (large binaries)
+# sample_data/*.pdf
+
+# OS
+.DS_Store
+Thumbs.db
+
+# App artifacts
+*.sqlite3
+*.db
