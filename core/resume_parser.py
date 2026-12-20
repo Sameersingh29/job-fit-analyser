@@ -26,6 +26,7 @@ __all__ = [
     "TextExtractionError",
     "extract_text",
     "parse_resume",
+    "parse_resume_with_text",
     "build_profile",
     "total_experience_months",
     "estimate_experience_level",
@@ -231,11 +232,21 @@ def build_profile(raw: dict) -> ResumeProfile:
     return profile
 
 
-def parse_resume(source, filename: str | None = None) -> ResumeProfile:
-    """Full Module 1 pipeline: file -> text -> LLM -> validated ResumeProfile."""
+def parse_resume_with_text(source, filename: str | None = None) -> tuple[ResumeProfile, str]:
+    """Module 1 pipeline that also returns the extracted resume text.
+
+    Module 5 needs the raw text for line-level suggestion analysis; this
+    avoids extracting the document twice.
+    """
     name = filename or getattr(source, "name", "") or "resume"
     resume_text = extract_text(source, name)
     raw = llm_service.extract_resume_profile(resume_text)
     profile = build_profile(raw)
     profile.weak_or_missing_sections = detect_weak_or_missing_sections(profile, resume_text)
+    return profile, resume_text
+
+
+def parse_resume(source, filename: str | None = None) -> ResumeProfile:
+    """Full Module 1 pipeline: file -> text -> LLM -> validated ResumeProfile."""
+    profile, _ = parse_resume_with_text(source, filename)
     return profile

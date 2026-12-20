@@ -19,6 +19,7 @@ from config import settings
 BASE_DIR = Path(__file__).resolve().parent.parent
 RESUME_PROMPT_PATH = BASE_DIR / "prompts" / "resume_extraction.txt"
 JD_PROMPT_PATH = BASE_DIR / "prompts" / "jd_extraction.txt"
+IMPROVEMENT_PROMPT_PATH = BASE_DIR / "prompts" / "improvement_suggestions.txt"
 RESUME_PLACEHOLDER = "__RESUME_TEXT__"
 JD_PLACEHOLDER = "__JOB_DESCRIPTION_TEXT__"
 
@@ -54,6 +55,16 @@ JD_RETRY_INSTRUCTION = (
     "Return ONLY the JSON object, nothing else."
 )
 
+IMPROVEMENT_EXPECTED_KEYS = {
+    "irrelevant_content",
+    "bullet_rewrites",
+}
+
+IMPROVEMENT_RETRY_INSTRUCTION = (
+    "Your previous response was not valid JSON matching the required improvement suggestions schema. "
+    "Return ONLY the JSON object, nothing else."
+)
+
 THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
 TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
@@ -75,6 +86,25 @@ def build_extraction_prompt(resume_text: str) -> str:
 
 def build_jd_extraction_prompt(jd_text: str) -> str:
     return load_prompt_template(JD_PROMPT_PATH).replace(JD_PLACEHOLDER, jd_text)
+
+
+def build_improvement_prompt(
+    resume_text: str,
+    resume_json: str,
+    jd_json: str,
+    gap_json: str,
+    weak_bullets: str,
+) -> str:
+    prompt = load_prompt_template(IMPROVEMENT_PROMPT_PATH)
+    for placeholder, value in (
+        ("__RESUME_TEXT__", resume_text),
+        ("__RESUME_JSON__", resume_json),
+        ("__JD_JSON__", jd_json),
+        ("__GAP_JSON__", gap_json),
+        ("__WEAK_BULLETS__", weak_bullets),
+    ):
+        prompt = prompt.replace(placeholder, value)
+    return prompt
 
 
 def get_client():
@@ -238,4 +268,26 @@ def extract_job_requirements(jd_text: str) -> dict:
         JD_EXPECTED_KEYS,
         JD_RETRY_INSTRUCTION,
         "job description",
+    )
+
+
+def extract_improvement_suggestions(
+    resume_text: str,
+    resume_json: str,
+    jd_json: str,
+    gap_json: str,
+    weak_bullets: str,
+) -> dict:
+    """Ask the model for grounded improvement suggestions, retrying on invalid output.
+
+    Raises LLMError when Ollama is unreachable, or when every attempt returns
+    JSON missing both expected keys.
+    """
+    prompt = build_improvement_prompt(resume_text, resume_json, jd_json, gap_json, weak_bullets)
+    return _extract_structured(
+        prompt,
+        lambda text: text,
+        IMPROVEMENT_EXPECTED_KEYS,
+        IMPROVEMENT_RETRY_INSTRUCTION,
+        "improvement suggestion",
     )

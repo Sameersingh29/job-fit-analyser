@@ -15,6 +15,7 @@ from models.analysis_schema import SkillMatch
 __all__ = [
     "normalise_skill",
     "tokenise",
+    "content_tokens",
     "match_requirements",
     "MatchResult",
 ]
@@ -45,6 +46,14 @@ _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9+#./-]*")
 
 MIN_PARTIAL_TOKEN_LENGTH = 3
 MIN_PARTIAL_SUBSTRING_LENGTH = 3
+
+STOPWORDS = {
+    "the", "and", "for", "with", "without", "into", "from", "that", "this",
+    "will", "your", "our", "are", "have", "has", "had", "all", "any", "who",
+    "you", "work", "team", "role", "job", "must", "should", "would", "like",
+    "able", "well", "across", "within", "other", "using", "use", "per", "via",
+    "not", "but", "its", "his", "her", "their", "them", "they", "was", "were",
+}
 
 _DISTINCT_PREFIX_PAIRS = {("java", "javascript")}
 
@@ -87,6 +96,15 @@ def normalise_skill(name: str | None) -> str:
 def tokenise(text: str) -> list[str]:
     """Lowercase word tokens that keep +, #, ., /, - inside technical terms."""
     return _TOKEN_RE.findall(text.lower())
+
+
+def content_tokens(text: str, min_length: int = MIN_PARTIAL_TOKEN_LENGTH) -> set[str]:
+    """Lowercase tokens minus function words, for grounding/term checks."""
+    return {
+        token
+        for token in tokenise(text)
+        if len(token) >= min_length and token not in STOPWORDS
+    }
 
 
 def _has_token_overlap(left: str, right: str) -> bool:

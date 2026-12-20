@@ -4,8 +4,9 @@ LLM-assisted job fit analysis. Compares a candidate's resume against a job
 description using a local LLM (Ollama) and returns structured JSON at every step.
 
 Currently implements **Module 1 (V1): Resume Intelligence**, **Module 2 (V1): Job
-Description Intelligence**, **Module 3 (V1): Job Fit Scoring Engine** and
-**Module 4 (V1): Skill Gap Analysis**.
+Description Intelligence**, **Module 3 (V1): Job Fit Scoring Engine**,
+**Module 4 (V1): Skill Gap Analysis** and **Module 5 (V1): Resume Improvement
+Suggestions**.
 
 ## Module 1 — Resume Intelligence
 
@@ -153,6 +154,33 @@ Missing skills are annotated with a small curated knowledge base:
 The knowledge base is static and easily editable; unmapped skills get no
 annotation. The report is shown in the Job Fit tab alongside the score.
 
+## Module 5 — Resume Improvement Suggestions
+
+`ResumeProfile` + `JobDescription` + gap report → `ImprovementReport`
+(`models/suggestion_schema.py`). The LLM only writes free-text suggestions;
+everything checkable is computed deterministically, and a **guardrail** in
+`core/improvement_engine.py` drops any LLM output not grounded in the resume:
+
+- Deterministic: missing keywords (from the gap report, with honest
+  where-to-add advice), projects to highlight (ranked by JD skill overlap),
+  weak bullet candidates (weak openers / unquantified short lines in
+  experience & projects), measurable-achievement opportunities (unquantified
+  lines + verb-specific metric hints), recommended section order
+  (entry-level vs experienced templates).
+- LLM (`prompts/improvement_suggestions.txt`): irrelevant-content
+  identification and stronger action-oriented bullet rewrites, under strict
+  grounding rules.
+- Guardrail (deterministic, applied to every LLM item): the quoted original
+  must exist in the resume, no number may appear unless it is already in the
+  resume, and the rewrite must reference at least one resume/JD-evidenced
+  term. Dropped items are listed in `guardrail_notes`.
+
+```
+Original:  Worked on AWS infrastructure.
+Suggested: Managed AWS cloud infrastructure and automated deployment
+           workflows using Terraform.
+```
+
 ## Setup
 
 ```bash
@@ -197,9 +225,10 @@ core/scoring_engine.py     Module 3 deterministic weighted scoring
 core/skill_matcher.py      exact/alias/partial skill matching for scoring
 core/skill_knowledge.py    curated skill families + learning categories
 core/gap_analyser.py       Module 4 skill gap buckets and annotations
+core/improvement_engine.py Module 5 grounded improvement suggestions + guardrail
 core/llm_service.py        Ollama JSON-mode client, repair + retry
 prompts/                   LLM prompt templates
-models/                    pydantic schemas (resume/job/analysis)
+models/                    pydantic schemas (resume/job/analysis/suggestion)
 database/                  V2: SQLite persistence
 tests/                     pytest suite
 eval/                      2B vs 4B model benchmark (planned)

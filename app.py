@@ -5,9 +5,10 @@ from __future__ import annotations
 import streamlit as st
 
 from core.gap_analyser import analyse_skill_gaps
+from core.improvement_engine import suggest_resume_improvements
 from core.jd_parser import JobDescriptionError, parse_job_description, split_skills_by_importance
 from core.llm_service import LLMError
-from core.resume_parser import ResumeParserError, parse_resume
+from core.resume_parser import ResumeParserError, parse_resume_with_text
 from core.scoring_engine import score_resume_against_job
 
 
@@ -83,7 +84,7 @@ def render_resume_module() -> None:
     try:
         with st.spinner("Extracting text and analysing with the local LLM…"):
             uploaded.seek(0)
-            profile = parse_resume(uploaded, uploaded.name)
+            profile, _ = parse_resume_with_text(uploaded, uploaded.name)
     except (ResumeParserError, LLMError) as error:
         st.error(str(error))
         return
@@ -302,12 +303,101 @@ def render_fit_module() -> None:
     render_gap_results(gaps)
 
 
+def render_improvement_results(report) -> None:
+    if report.guardrail_notes:
+        st.caption("Guardrail: " + " · ".join(report.guardrail_notes))
+
+    left, right = st.columns(2)
+    with left:
+        st.subheader("Missing keywords")
+        for item in report.missing_keywords:
+            evidence = f" *(related: {item.evidence})*" if item.evidence else ""
+            st.write(f"- **{item.keyword}** ({item.importance}, {item.status}){evidence} — {item.where_to_add}")
+        if not report.missing_keywords:
+            st.write("—")
+        st.subheader("Projects to highlight")
+        for item in report.projects_to_highlight:
+            st.write(f"- **{item.project}** — {item.reason}")
+        if not report.projects_to_highlight:
+            st.write("—")
+        st.subheader("Recommended section order")
+        if report.section_order:
+            st.write(" → ".join(report.section_order.recommended_order))
+            st.caption(f"Detected: {' → '.join(report.section_order.detected_order)}")
+            if report.section_order.reason:
+                st.caption(report.section_order.reason)
+        else:
+            st.write("—")
+
+    with right:
+        st.subheader("Irrelevant content")
+        for item in report.irrelevant_content:
+            st.write(f"- \"{item.content}\" — {item.reason}")
+        if not report.irrelevant_content:
+            st.write("—")
+        st.subheader("Weak bullets found")
+        for candidate in report.weak_bullet_candidates:
+            st.write(f"- {candidate}")
+        if not report.weak_bullet_candidates:
+            st.write("—")
+
+    st.subheader("Stronger bullet suggestions")
+    for item in report.bullet_rewrites:
+        st.write(f"- ~~{item.original}~~")
+        st.write(f"  **→** {item.suggested}")
+        if item.reason:
+            st.caption(item.reason)
+    if not report.bullet_rewrites:
+        st.write("—")
+
+    st.subheader("Where measurable achievements could be added")
+    for item in report.achievement_opportunities:
+        st.write(f"- **{item.location}**: \"{item.original}\" — {item.suggestion}")
+        if item.metric_hints:
+            st.caption("Hints: " + "; ".join(item.metric_hints))
+    if not report.achievement_opportunities:
+        st.write("—")
+
+    with st.expander("Raw JSON output"):
+        st.json(report.model_dump())
+
+
+def render_improvement_module() -> None:
+    st.caption("Module 5 — Resume Improvement Suggestions: grounded, job-tailored improvements.")
+
+    left, right = st.columns(2)
+    with left:
+        uploaded = st.file_uploader("Upload a resume", type=["pdf", "docx"], key="improve_resume")
+    with right:
+        jd_text = st.text_area("Paste the job description", height=240, key="improve_jd")
+
+    if not st.button("Suggest improvements", type="primary"):
+        st.info("Upload a resume, paste a job description, then click **Suggest improvements**.")
+        return
+    if uploaded is None or not jd_text.strip():
+        st.error("Both a resume file and a job description are required.")
+        return
+
+    try:
+        with st.spinner("Parsing resume and job description, then drafting suggestions…"):
+            uploaded.seek(0)
+            profile, resume_text = parse_resume_with_text(uploaded, uploaded.name)
+            jd = parse_job_description(jd_text)
+            gap_report = analyse_skill_gaps(profile, jd)
+            report = suggest_resume_improvements(resume_text, profile, jd, gap_report)
+    except (ResumeParserError, JobDescriptionError, LLMError) as error:
+        st.error(str(error))
+        return
+
+    render_improvement_results(report)
+
+
 def main() -> None:
     st.set_page_config(page_title="Job Fit Analyser", page_icon="📄", layout="wide")
     st.title("Job Fit Analyser")
 
-    resume_tab, jd_tab, fit_tab = st.tabs(
-        ["Resume Intelligence", "Job Description Intelligence", "Job Fit Score"]
+    resume_tab, jd_tab, fit_tab, improvement_tab = st.tabs(
+        ["Resume Intelligence", "Job Description Intelligence", "Job Fit Score", "Resume Improvement"]
     )
     with resume_tab:
         render_resume_module()
@@ -315,6 +405,8 @@ def main() -> None:
         render_jd_module()
     with fit_tab:
         render_fit_module()
+    with improvement_tab:
+        render_improvement_module()
 
 
 if __name__ in {"__main__", "__page__"}:
