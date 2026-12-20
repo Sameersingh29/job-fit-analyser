@@ -3,7 +3,7 @@
 LLM-assisted job fit analysis. Compares a candidate's resume against a job
 description using a local LLM (Ollama) and returns structured JSON at every step.
 
-Currently implements **Module 1 (V1): Resume Intelligence**.
+Currently implements **Module 1 (V1): Resume Intelligence** and **Module 2 (V1): Job Description Intelligence**.
 
 ## Module 1 — Resume Intelligence
 
@@ -39,6 +39,50 @@ Upload a resume (PDF/DOCX) → text extraction → local LLM → validated JSON:
 - The LLM is the only extraction path: if Ollama is unreachable or keeps
   returning invalid JSON, a clear error is raised.
 
+## Module 2 — Job Description Intelligence
+
+Paste a job description → local LLM → validated JSON (`models/job_schema.py`):
+
+```json
+{
+  "job_title": "Junior Cloud Engineer",
+  "location": null,
+  "salary": null,
+  "experience": {"minimum_years": 0, "maximum_years": 2},
+  "education": {
+    "required": true,
+    "qualifications": ["B.Tech Computer Science", "B.Tech related field"],
+    "evidence": "A B.Tech in Computer Science or a related field is required."
+  },
+  "technical_skills": [
+    {"skill": "Python", "importance": "mandatory", "evidence": "Candidates should have knowledge of Python, AWS, Linux, Terraform and Git."},
+    {"skill": "Docker", "importance": "preferred", "evidence": "Experience with Docker and Kubernetes is preferred."}
+  ],
+  "responsibilities": [],
+  "certifications": [],
+  "domain_knowledge": ["Cloud Engineering"],
+  "other_requirements": [],
+  "extraction_warnings": [
+    "location not specified",
+    "salary not specified",
+    "responsibilities not listed",
+    "certifications not listed",
+    "domain_knowledge derived from job_title"
+  ]
+}
+```
+
+- Rule 1 — evidence: every `technical_skills` / `certifications` item and the
+  `education` block carry an `evidence` quote from the original posting;
+  items without one are flagged in `extraction_warnings`.
+- Rule 2 — no invention: fields the posting does not state stay `null` / `[]`
+  and are listed in `extraction_warnings` (computed deterministically, not by
+  the LLM).
+- `technical_skills` is a flat list; `split_skills_by_importance` in
+  `core/jd_parser.py` splits it into mandatory/preferred name lists for Module 3
+  scoring.
+- See `sample_data/sample_job_description.txt` for the sample posting.
+
 ## Setup
 
 ```bash
@@ -59,7 +103,8 @@ streamlit run app.py
 
 Configuration lives in `config/settings.py` and is overridden by env vars:
 `OLLAMA_HOST`, `OLLAMA_MODEL`, `LLM_TEMPERATURE`, `LLM_TIMEOUT_SECONDS`,
-`LLM_MAX_TOKENS`, `LLM_THINK`, `MAX_EXTRACTION_ATTEMPTS`, `MIN_RESUME_WORDS`.
+`LLM_MAX_TOKENS`, `LLM_THINK`, `MAX_EXTRACTION_ATTEMPTS`, `MIN_RESUME_WORDS`,
+`MIN_JD_WORDS`.
 Thinking mode is disabled by default (`LLM_THINK=false`) so the small model
 spends its token budget on the JSON answer instead of reasoning.
 
@@ -74,9 +119,10 @@ No Ollama server required — LLM calls are mocked.
 ## Layout
 
 ```
-app.py                     Streamlit upload UI
+app.py                     Streamlit upload UI (tabs: resume / job description)
 config/settings.py         env-overridable settings
 core/resume_parser.py      pipeline: extract → LLM → validate → post-process
+core/jd_parser.py          Module 2 pipeline: validate → LLM → validate → warnings
 core/llm_service.py        Ollama JSON-mode client, repair + retry
 prompts/                   LLM prompt templates
 models/                    pydantic schemas (resume/job/analysis)

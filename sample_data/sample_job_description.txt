@@ -1,11 +1,1 @@
-Sample job description placeholder.
-
-Title: Senior Python Developer
-Company: Example Corp
-
-Requirements:
-- 5+ years of Python experience
-- Experience with FastAPI / Flask
-- Strong SQL and database design skills
-- Familiarity with Docker and CI/CD
-- LLM / RAG experience a plus
+We are looking for a Junior Cloud Engineer with 0-2 years of experience. Candidates should have knowledge of Python, AWS, Linux, Terraform and Git. Experience with Docker and Kubernetes is preferred. A B.Tech in Computer Science or a related field is required.

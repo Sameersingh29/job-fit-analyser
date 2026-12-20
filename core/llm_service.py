@@ -1,22 +1,28 @@
-"""Ollama-backed LLM service for structured resume extraction.
+"""Ollama-backed LLM service for structured extraction.
 
-Builds the extraction prompt, calls the local Ollama model in JSON mode, and
-repairs/parses the response. Parsing helpers are pure functions so they can be
-unit tested without a live model. If Ollama is unreachable or every attempt
-returns unusable JSON, a clear LLMError is raised (V1 has no offline fallback).
+Builds extraction prompts (resume / job description), calls the local Ollama
+model in JSON mode, and repairs/parses the response. Parsing helpers are pure
+functions so they can be unit tested without a live model. If Ollama is
+unreachable or every attempt returns unusable JSON, a clear LLMError is raised
+(V1 has no offline fallback).
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from config import settings
 
-PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "resume_extraction.txt"
+BASE_DIR = Path(__file__).resolve().parent.parent
+RESUME_PROMPT_PATH = BASE_DIR / "prompts" / "resume_extraction.txt"
+JD_PROMPT_PATH = BASE_DIR / "prompts" / "jd_extraction.txt"
+RESUME_PLACEHOLDER = "__RESUME_TEXT__"
+JD_PLACEHOLDER = "__JOB_DESCRIPTION_TEXT__"
 
-EXPECTED_KEYS = {
+RESUME_EXPECTED_KEYS = {
     "technical_skills",
     "soft_skills",
     "experience",
@@ -25,8 +31,26 @@ EXPECTED_KEYS = {
     "certifications",
 }
 
-RETRY_INSTRUCTION = (
+JD_EXPECTED_KEYS = {
+    "job_title",
+    "location",
+    "salary",
+    "experience",
+    "education",
+    "technical_skills",
+    "responsibilities",
+    "certifications",
+    "domain_knowledge",
+    "other_requirements",
+}
+
+RESUME_RETRY_INSTRUCTION = (
     "Your previous response was not valid JSON matching the required resume schema. "
+    "Return ONLY the JSON object, nothing else."
+)
+
+JD_RETRY_INSTRUCTION = (
+    "Your previous response was not valid JSON matching the required job description schema. "
     "Return ONLY the JSON object, nothing else."
 )
 
@@ -41,12 +65,16 @@ class LLMError(RuntimeError):
     """Raised when the LLM cannot be reached or keeps returning invalid JSON."""
 
 
-def load_prompt_template() -> str:
-    return PROMPT_PATH.read_text(encoding="utf-8")
+def load_prompt_template(path: Path = RESUME_PROMPT_PATH) -> str:
+    return path.read_text(encoding="utf-8")
 
 
 def build_extraction_prompt(resume_text: str) -> str:
-    return load_prompt_template().replace("__RESUME_TEXT__", resume_text)
+    return load_prompt_template(RESUME_PROMPT_PATH).replace(RESUME_PLACEHOLDER, resume_text)
+
+
+def build_jd_extraction_prompt(jd_text: str) -> str:
+    return load_prompt_template(JD_PROMPT_PATH).replace(JD_PLACEHOLDER, jd_text)
 
 
 def get_client():
@@ -140,8 +168,8 @@ def extract_json_object(text: str) -> dict | None:
     return None
 
 
-def _has_expected_keys(data: dict) -> bool:
-    return any(key in data for key in EXPECTED_KEYS)
+def _has_expected_keys(data: dict, expected_keys: set[str] = RESUME_EXPECTED_KEYS) -> bool:
+    return any(key in data for key in expected_keys)
 
 
 def _connection_message(error: Exception) -> str:
@@ -156,13 +184,15 @@ def _connection_message(error: Exception) -> str:
     return f"Ollama call failed: {error}"
 
 
-def extract_resume_profile(resume_text: str) -> dict:
-    """Ask the model for the structured resume JSON, retrying on invalid output.
-
-    Raises LLMError when Ollama is unreachable, or when every attempt returns
-    JSON that is missing the expected resume keys.
-    """
-    messages: list[dict] = [{"role": "user", "content": build_extraction_prompt(resume_text)}]
+def _extract_structured(
+    source_text: str,
+    build_prompt: Callable[[str], str],
+    expected_keys: set[str],
+    retry_instruction: str,
+    label: str,
+) -> dict:
+    """Shared retry loop: ask the model, repair JSON, retry, or raise LLMError."""
+    messages: list[dict] = [{"role": "user", "content": build_prompt(source_text)}]
     last_raw = ""
     for _ in range(settings.MAX_EXTRACTION_ATTEMPTS):
         try:
@@ -170,12 +200,42 @@ def extract_resume_profile(resume_text: str) -> dict:
         except Exception as error:
             raise LLMError(_connection_message(error)) from error
         data = extract_json_object(last_raw)
-        if data is not None and _has_expected_keys(data):
+        if data is not None and _has_expected_keys(data, expected_keys):
             return data
         messages.append({"role": "assistant", "content": last_raw})
-        messages.append({"role": "user", "content": RETRY_INSTRUCTION})
+        messages.append({"role": "user", "content": retry_instruction})
     snippet = last_raw[:300].replace("\n", " ")
     raise LLMError(
-        f"LLM did not return valid resume JSON after {settings.MAX_EXTRACTION_ATTEMPTS} "
+        f"LLM did not return valid {label} JSON after {settings.MAX_EXTRACTION_ATTEMPTS} "
         f"attempts. Last output: {snippet!r}"
+    )
+
+
+def extract_resume_profile(resume_text: str) -> dict:
+    """Ask the model for the structured resume JSON, retrying on invalid output.
+
+    Raises LLMError when Ollama is unreachable, or when every attempt returns
+    JSON that is missing the expected resume keys.
+    """
+    return _extract_structured(
+        resume_text,
+        build_extraction_prompt,
+        RESUME_EXPECTED_KEYS,
+        RESUME_RETRY_INSTRUCTION,
+        "resume",
+    )
+
+
+def extract_job_requirements(jd_text: str) -> dict:
+    """Ask the model for the structured job description JSON, retrying on invalid output.
+
+    Raises LLMError when Ollama is unreachable, or when every attempt returns
+    JSON that is missing the expected job description keys.
+    """
+    return _extract_structured(
+        jd_text,
+        build_jd_extraction_prompt,
+        JD_EXPECTED_KEYS,
+        JD_RETRY_INSTRUCTION,
+        "job description",
     )

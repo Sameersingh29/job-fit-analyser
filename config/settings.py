@@ -18,6 +18,7 @@ LLM_THINK = os.getenv("LLM_THINK", "false").lower() in {"1", "true", "yes"}
 MAX_EXTRACTION_ATTEMPTS = int(os.getenv("MAX_EXTRACTION_ATTEMPTS", "3"))
 
 MIN_RESUME_WORDS = int(os.getenv("MIN_RESUME_WORDS", "80"))
+MIN_JD_WORDS = int(os.getenv("MIN_JD_WORDS", "30"))
 
 EXPERIENCE_LEVEL_BANDS: list[tuple[int | None, str]] = [
     (11, "Intern / Entry-level"),

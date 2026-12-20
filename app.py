@@ -1,9 +1,10 @@
-"""Streamlit UI for Module 1: Resume Intelligence."""
+"""Streamlit UI for Module 1 (Resume Intelligence) and Module 2 (Job Description Intelligence)."""
 
 from __future__ import annotations
 
 import streamlit as st
 
+from core.jd_parser import JobDescriptionError, parse_job_description, split_skills_by_importance
 from core.llm_service import LLMError
 from core.resume_parser import ResumeParserError, parse_resume
 
@@ -63,9 +64,7 @@ def render_results(profile) -> None:
         st.json(profile.model_dump())
 
 
-def main() -> None:
-    st.set_page_config(page_title="Job Fit Analyser", page_icon="📄", layout="wide")
-    st.title("Job Fit Analyser")
+def render_resume_module() -> None:
     st.caption("Module 1 — Resume Intelligence: turn a resume (PDF/DOCX) into structured JSON.")
 
     uploaded = st.file_uploader("Upload a resume", type=["pdf", "docx"])
@@ -90,5 +89,104 @@ def main() -> None:
     render_results(profile)
 
 
-if __name__ == "__page__":
+def _requirement_line(item) -> str:
+    importance = " *(preferred)*" if item.importance == "preferred" else ""
+    return f"- **{item.skill or item.name}**{importance}"
+
+
+def render_jd_results(jd) -> None:
+    if jd.job_title:
+        st.success(f"Job title: **{jd.job_title}**")
+    else:
+        st.warning("Job title not specified.")
+
+    meta = []
+    if jd.location:
+        meta.append(f"**Location:** {jd.location}")
+    if jd.salary:
+        meta.append(f"**Salary:** {jd.salary}")
+    years = jd.experience
+    if years.minimum_years is not None or years.maximum_years is not None:
+        low = years.minimum_years if years.minimum_years is not None else "?"
+        high = years.maximum_years if years.maximum_years is not None else "?"
+        meta.append(f"**Experience:** {low}–{high} years")
+    if jd.education.qualifications or jd.education.required:
+        st.write("**Education:** " + (", ".join(jd.education.qualifications) or "required (unspecified field)"))
+    if meta:
+        st.write(" · ".join(meta))
+
+    mandatory, preferred = split_skills_by_importance(jd)
+
+    left, right = st.columns(2)
+
+    with left:
+        st.subheader("Mandatory technical skills")
+        st.write(", ".join(mandatory) or "—")
+        st.subheader("Preferred technical skills")
+        st.write(", ".join(preferred) or "—")
+        st.subheader("Certifications")
+        for item in jd.certifications:
+            st.write(_requirement_line(item))
+        if not jd.certifications:
+            st.write("—")
+
+    with right:
+        st.subheader("Responsibilities")
+        for item in jd.responsibilities:
+            st.write(f"- {item}")
+        if not jd.responsibilities:
+            st.write("—")
+        st.subheader("Domain knowledge")
+        st.write(", ".join(jd.domain_knowledge) or "—")
+        st.subheader("Other requirements")
+        for item in jd.other_requirements:
+            st.write(f"- {item}")
+        if not jd.other_requirements:
+            st.write("—")
+
+    st.subheader("Extraction warnings")
+    if jd.extraction_warnings:
+        st.warning("\n".join(f"- {flag}" for flag in jd.extraction_warnings))
+    else:
+        st.success("Everything in the posting was extracted cleanly.")
+
+    with st.expander("Raw JSON output"):
+        st.json(jd.model_dump())
+
+
+def render_jd_module() -> None:
+    st.caption("Module 2 — Job Description Intelligence: paste a posting, get structured JSON.")
+
+    jd_text = st.text_area(
+        "Paste the job description",
+        height=320,
+        placeholder="Paste the full job description here…",
+    )
+
+    if not st.button("Analyse job description", type="primary"):
+        st.info("Click **Analyse job description** to run the pipeline.")
+        return
+
+    try:
+        with st.spinner("Analysing the job description with the local LLM…"):
+            jd = parse_job_description(jd_text)
+    except (JobDescriptionError, LLMError) as error:
+        st.error(str(error))
+        return
+
+    render_jd_results(jd)
+
+
+def main() -> None:
+    st.set_page_config(page_title="Job Fit Analyser", page_icon="📄", layout="wide")
+    st.title("Job Fit Analyser")
+
+    resume_tab, jd_tab = st.tabs(["Resume Intelligence", "Job Description Intelligence"])
+    with resume_tab:
+        render_resume_module()
+    with jd_tab:
+        render_jd_module()
+
+
+if __name__ in {"__main__", "__page__"}:
     main()
