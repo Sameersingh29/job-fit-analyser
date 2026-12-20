@@ -16,6 +16,7 @@ __all__ = [
     "JobFitAnalysis",
     "SkillGapItem",
     "SkillGapReport",
+    "ApplicationRecommendation",
 ]
 
 STATUS_MATCHED = "matched"
@@ -87,3 +88,15 @@ class SkillGapReport(BaseModel):
     needs_practice: list[str] = Field(default_factory=list)
     nice_to_have: list[str] = Field(default_factory=list)
     summary: list[str] = Field(default_factory=list)
+
+class ApplicationRecommendation(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    band: str
+    advice: str
+    headline: str
+    strengths: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+    action_items: list[str] = Field(default_factory=list)
+    overall_score: float = 0.0
+    disclaimer: str = ""

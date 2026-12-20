@@ -8,6 +8,7 @@ from core.gap_analyser import analyse_skill_gaps
 from core.improvement_engine import suggest_resume_improvements
 from core.jd_parser import JobDescriptionError, parse_job_description, split_skills_by_importance
 from core.llm_service import LLMError
+from core.recommendation_engine import recommend_application
 from core.resume_parser import ResumeParserError, parse_resume_with_text
 from core.scoring_engine import score_resume_against_job
 
@@ -273,7 +274,7 @@ def render_gap_results(report) -> None:
 
 
 def render_fit_module() -> None:
-    st.caption("Module 3 + 4 — Job Fit Scoring and Skill Gap Analysis from both structured JSONs.")
+    st.caption("Modules 3, 4 & 7 — Job Fit Scoring, Skill Gap Analysis and Application Recommendation.")
 
     left, right = st.columns(2)
     with left:
@@ -295,12 +296,33 @@ def render_fit_module() -> None:
             jd = parse_job_description(jd_text)
             analysis = score_resume_against_job(profile, jd)
             gaps = analyse_skill_gaps(profile, jd)
+            recommendation = recommend_application(analysis, gap_report=gaps, profile=profile)
     except (ResumeParserError, JobDescriptionError, LLMError) as error:
         st.error(str(error))
         return
 
+    render_recommendation(recommendation)
     render_fit_results(analysis)
     render_gap_results(gaps)
+
+
+def render_recommendation(recommendation) -> None:
+    st.subheader("Application recommendation")
+    if recommendation.band == "Strong match":
+        st.success(f"**{recommendation.band} — {recommendation.advice}**")
+    elif recommendation.band == "Good match":
+        st.success(f"**{recommendation.band} — {recommendation.advice}**")
+    elif recommendation.band == "Moderate match":
+        st.warning(f"**{recommendation.band} — {recommendation.advice}**")
+    else:
+        st.error(f"**{recommendation.band} — {recommendation.advice}**")
+
+    st.write(recommendation.headline)
+    if recommendation.action_items:
+        st.write("**Before applying:**")
+        for number, action in enumerate(recommendation.action_items, start=1):
+            st.write(f"{number}. {action}")
+    st.caption(recommendation.disclaimer)
 
 
 def render_improvement_results(report) -> None:

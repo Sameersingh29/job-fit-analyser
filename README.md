@@ -5,8 +5,9 @@ description using a local LLM (Ollama) and returns structured JSON at every step
 
 Currently implements **Module 1 (V1): Resume Intelligence**, **Module 2 (V1): Job
 Description Intelligence**, **Module 3 (V1): Job Fit Scoring Engine**,
-**Module 4 (V1): Skill Gap Analysis** and **Module 5 (V1): Resume Improvement
-Suggestions**.
+**Module 4 (V1): Skill Gap Analysis**, **Module 5 (V1): Resume Improvement
+Suggestions** and **Module 7 (V1): Job Application Recommendation**
+(Module 6 is skipped in V1).
 
 ## Module 1 — Resume Intelligence
 
@@ -181,6 +182,30 @@ Suggested: Managed AWS cloud infrastructure and automated deployment
            workflows using Terraform.
 ```
 
+## Module 7 — Job Application Recommendation
+
+`JobFitAnalysis` (+ gap/improvement context) → `ApplicationRecommendation`
+(`core/recommendation_engine.py`), fully deterministic, no LLM. Bands and
+cutoffs live in `settings.RECOMMENDATION_BANDS`, aligned with the Module 3 fit
+labels:
+
+| Score | Band | Advice |
+| --- | --- | --- |
+| ≥90 | Strong match | Apply |
+| ≥80 | Good match | Apply after minor improvements |
+| ≥60 | Moderate match | Apply if interested, but address gaps |
+| <60 | Weak match | Consider other roles or build relevant experience first |
+
+The report contains a headline (e.g. "Worth applying — strong technical skills
+alignment, relevant experience, good project relevance, minor gaps in
+preferred skills (Docker)."), the strengths/gaps phrases behind it, up to
+three prioritised action items (quick-to-learn skills first, then hands-on
+practice, then resume-detail improvements, then interview prep on matched
+mandatory skills), and the fixed disclaimer:
+
+> This recommendation is an advisory assessment, not a prediction of
+> shortlisting or hiring.
+
 ## Setup
 
 ```bash
@@ -226,6 +251,7 @@ core/skill_matcher.py      exact/alias/partial skill matching for scoring
 core/skill_knowledge.py    curated skill families + learning categories
 core/gap_analyser.py       Module 4 skill gap buckets and annotations
 core/improvement_engine.py Module 5 grounded improvement suggestions + guardrail
+core/recommendation_engine.py Module 7 advisory application recommendation
 core/llm_service.py        Ollama JSON-mode client, repair + retry
 prompts/                   LLM prompt templates
 models/                    pydantic schemas (resume/job/analysis/suggestion)

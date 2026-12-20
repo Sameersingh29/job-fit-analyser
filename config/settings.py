@@ -53,6 +53,13 @@ FIT_LABEL_BANDS: list[tuple[int, str]] = [
     (0, "Poor match"),
 ]
 
+RECOMMENDATION_BANDS: list[tuple[int, str, str]] = [
+    (90, "Strong match", "Apply"),
+    (80, "Good match", "Apply after minor improvements"),
+    (60, "Moderate match", "Apply if interested, but address gaps"),
+    (0, "Weak match", "Consider other roles or build relevant experience first"),
+]
+
 PARTIAL_CREDIT = 0.5
 MANDATORY_SHARE = 0.75
 
