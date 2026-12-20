@@ -19,7 +19,7 @@ from models.analysis_schema import ComponentScore, JobFitAnalysis, SkillMatch
 from models.job_schema import JobDescription
 from models.resume_schema import ResumeProfile
 
-__all__ = ["score_resume_against_job", "fit_label"]
+__all__ = ["score_resume_against_job", "fit_label", "resume_skill_pool"]
 
 DEGREE_NORMALISATIONS = [
     ("b.tech", "btech"),
@@ -75,7 +75,12 @@ def _dedupe(values: list[str]) -> list[str]:
     return result
 
 
-def _resume_skill_pool(profile: ResumeProfile) -> list[str]:
+def resume_skill_pool(profile: ResumeProfile) -> list[str]:
+    """Every skill-like string the resume evidences, deduplicated, order-stable.
+
+    Combines technical_skills with experience and project technologies so a
+    skill demonstrated inside a role or project still counts as present.
+    """
     pool = list(profile.technical_skills)
     for entry in profile.experience:
         pool.extend(entry.technologies)
@@ -116,7 +121,7 @@ def _score_technical_skills(profile: ResumeProfile, jd: JobDescription) -> _Comp
     preferred = [item.skill for item in jd.technical_skills if item.importance == "preferred"]
     if not mandatory and not preferred:
         return None
-    raw, combined = _weighted_requirement_ratio(mandatory, preferred, _resume_skill_pool(profile))
+    raw, combined = _weighted_requirement_ratio(mandatory, preferred, resume_skill_pool(profile))
     notes: list[str] = []
     if not profile.technical_skills and combined.matched:
         notes.append("skills matched only via experience or project technologies")

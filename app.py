@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+from core.gap_analyser import analyse_skill_gaps
 from core.jd_parser import JobDescriptionError, parse_job_description, split_skills_by_importance
 from core.llm_service import LLMError
 from core.resume_parser import ResumeParserError, parse_resume
@@ -212,8 +213,66 @@ def render_fit_results(analysis) -> None:
         st.json(analysis.model_dump())
 
 
+def _gap_line(item) -> str:
+    importance = "mandatory" if item.importance == "mandatory" else "preferred"
+    if item.status == "matched":
+        return f"- ✓ **{item.skill}** ({importance}) — {item.evidence}"
+    if item.status == "partial":
+        return f"- ⚠ **{item.skill}** ({importance}) — {item.reason}"
+    flags = []
+    if item.critical:
+        flags.append("critical")
+    if item.quick_to_learn:
+        flags.append("quick to learn")
+    if item.needs_practice:
+        flags.append("needs project practice")
+    suffix = f" — {'; '.join(flags)}" if flags else ""
+    return f"- ✗ **{item.skill}** ({importance}){suffix}"
+
+
+def render_gap_results(report) -> None:
+    st.subheader("Skill gap analysis")
+    for line in report.summary:
+        st.caption(line)
+
+    matched_column, partial_column, missing_column = st.columns(3)
+    with matched_column:
+        st.write(f"**Matched ({len(report.matched)})**")
+        for item in report.matched:
+            st.write(_gap_line(item))
+        if not report.matched:
+            st.write("—")
+    with partial_column:
+        st.write(f"**Partial ({len(report.partial)})**")
+        for item in report.partial:
+            st.write(_gap_line(item))
+        if not report.partial:
+            st.write("—")
+    with missing_column:
+        st.write(f"**Missing ({len(report.missing)})**")
+        for item in report.missing:
+            st.write(_gap_line(item))
+        if not report.missing:
+            st.write("—")
+
+    focus_column, nice_column = st.columns(2)
+    with focus_column:
+        st.write("**Critical gaps**")
+        st.write(", ".join(report.critical_skills) or "—")
+        st.write("**Learn quickly**")
+        st.write(", ".join(report.quick_to_learn) or "—")
+        st.write("**Needs project practice**")
+        st.write(", ".join(report.needs_practice) or "—")
+    with nice_column:
+        st.write("**Nice-to-have (preferred)**")
+        st.write(", ".join(report.nice_to_have) or "—")
+
+    with st.expander("Skill gap JSON"):
+        st.json(report.model_dump())
+
+
 def render_fit_module() -> None:
-    st.caption("Module 3 — Job Fit Scoring: deterministic weighted score from both structured JSONs.")
+    st.caption("Module 3 + 4 — Job Fit Scoring and Skill Gap Analysis from both structured JSONs.")
 
     left, right = st.columns(2)
     with left:
@@ -234,11 +293,13 @@ def render_fit_module() -> None:
             profile = parse_resume(uploaded, uploaded.name)
             jd = parse_job_description(jd_text)
             analysis = score_resume_against_job(profile, jd)
+            gaps = analyse_skill_gaps(profile, jd)
     except (ResumeParserError, JobDescriptionError, LLMError) as error:
         st.error(str(error))
         return
 
     render_fit_results(analysis)
+    render_gap_results(gaps)
 
 
 def main() -> None:

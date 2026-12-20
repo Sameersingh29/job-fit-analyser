@@ -4,7 +4,8 @@ LLM-assisted job fit analysis. Compares a candidate's resume against a job
 description using a local LLM (Ollama) and returns structured JSON at every step.
 
 Currently implements **Module 1 (V1): Resume Intelligence**, **Module 2 (V1): Job
-Description Intelligence** and **Module 3 (V1): Job Fit Scoring Engine**.
+Description Intelligence**, **Module 3 (V1): Job Fit Scoring Engine** and
+**Module 4 (V1): Skill Gap Analysis**.
 
 ## Module 1 — Resume Intelligence
 
@@ -128,6 +129,30 @@ no LLM involved in the arithmetic:
 }
 ```
 
+## Module 4 — Skill Gap Analysis
+
+`ResumeProfile` + `JobDescription` → `SkillGapReport` (`models/analysis_schema.py`),
+pure Python, no LLM. Every JD skill lands in one of three buckets:
+
+- **Matched** — evidenced in the resume (technical skills + experience/project
+  technologies), with the evidence string.
+- **Partial** — related evidence only, from two sources: token-level partials
+  from `core/skill_matcher.py` (e.g. `Terraform CLI` vs Terraform) and family
+  inference from `core/skill_knowledge.py` (Docker counts as related container
+  experience for a Kubernetes requirement).
+- **Missing** — no evidence at all.
+
+Missing skills are annotated with a small curated knowledge base:
+
+- `critical_skills` — missing **mandatory** skills.
+- `quick_to_learn` — missing skills tagged *quick* (Git, Docker, Linux basics…).
+- `needs_practice` — missing skills tagged *practice* (Kubernetes, Terraform,
+  cloud platforms…): they require hands-on project experience.
+- `nice_to_have` — every **preferred** JD skill, matched or not.
+
+The knowledge base is static and easily editable; unmapped skills get no
+annotation. The report is shown in the Job Fit tab alongside the score.
+
 ## Setup
 
 ```bash
@@ -170,6 +195,8 @@ core/resume_parser.py      pipeline: extract → LLM → validate → post-proce
 core/jd_parser.py          Module 2 pipeline: validate → LLM → validate → warnings
 core/scoring_engine.py     Module 3 deterministic weighted scoring
 core/skill_matcher.py      exact/alias/partial skill matching for scoring
+core/skill_knowledge.py    curated skill families + learning categories
+core/gap_analyser.py       Module 4 skill gap buckets and annotations
 core/llm_service.py        Ollama JSON-mode client, repair + retry
 prompts/                   LLM prompt templates
 models/                    pydantic schemas (resume/job/analysis)
