@@ -7,6 +7,7 @@ import streamlit as st
 from core.jd_parser import JobDescriptionError, parse_job_description, split_skills_by_importance
 from core.llm_service import LLMError
 from core.resume_parser import ResumeParserError, parse_resume
+from core.scoring_engine import score_resume_against_job
 
 
 def render_results(profile) -> None:
@@ -177,15 +178,82 @@ def render_jd_module() -> None:
     render_jd_results(jd)
 
 
+def render_fit_results(analysis) -> None:
+    label_column, score_column = st.columns([3, 1])
+    with score_column:
+        st.metric("Overall job fit", f"{analysis.overall_score:g}/100")
+    with label_column:
+        st.subheader(analysis.fit_label)
+        if analysis.weights_renormalised:
+            inactive = [c.label for c in analysis.components if not c.active]
+            st.caption(
+                "Weights re-normalised across active categories; the posting leaves out: "
+                + ", ".join(inactive)
+            )
+
+    for component in analysis.components:
+        if not component.active:
+            st.write(f"- **{component.label}** — not specified in the job description *(weight re-normalised)*")
+            continue
+        st.write(
+            f"- **{component.label}** — {component.raw_score * 100:.0f}% "
+            f"({component.weighted_points:.2f} of {component.effective_weight * 100:.2f})"
+        )
+        if component.matched:
+            st.write("  Matched: " + ", ".join(item.requirement for item in component.matched))
+        if component.partial:
+            st.write("  Partial: " + ", ".join(item.requirement for item in component.partial))
+        if component.missing:
+            st.write("  Missing: " + ", ".join(component.missing))
+        for note in component.notes:
+            st.caption(note)
+
+    with st.expander("Raw JSON output"):
+        st.json(analysis.model_dump())
+
+
+def render_fit_module() -> None:
+    st.caption("Module 3 — Job Fit Scoring: deterministic weighted score from both structured JSONs.")
+
+    left, right = st.columns(2)
+    with left:
+        uploaded = st.file_uploader("Upload a resume", type=["pdf", "docx"], key="fit_resume")
+    with right:
+        jd_text = st.text_area("Paste the job description", height=240, key="fit_jd")
+
+    if not st.button("Calculate job fit", type="primary"):
+        st.info("Upload a resume, paste a job description, then click **Calculate job fit**.")
+        return
+    if uploaded is None or not jd_text.strip():
+        st.error("Both a resume file and a job description are required.")
+        return
+
+    try:
+        with st.spinner("Parsing resume and job description, then scoring…"):
+            uploaded.seek(0)
+            profile = parse_resume(uploaded, uploaded.name)
+            jd = parse_job_description(jd_text)
+            analysis = score_resume_against_job(profile, jd)
+    except (ResumeParserError, JobDescriptionError, LLMError) as error:
+        st.error(str(error))
+        return
+
+    render_fit_results(analysis)
+
+
 def main() -> None:
     st.set_page_config(page_title="Job Fit Analyser", page_icon="📄", layout="wide")
     st.title("Job Fit Analyser")
 
-    resume_tab, jd_tab = st.tabs(["Resume Intelligence", "Job Description Intelligence"])
+    resume_tab, jd_tab, fit_tab = st.tabs(
+        ["Resume Intelligence", "Job Description Intelligence", "Job Fit Score"]
+    )
     with resume_tab:
         render_resume_module()
     with jd_tab:
         render_jd_module()
+    with fit_tab:
+        render_fit_module()
 
 
 if __name__ in {"__main__", "__page__"}:

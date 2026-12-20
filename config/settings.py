@@ -27,3 +27,31 @@ EXPERIENCE_LEVEL_BANDS: list[tuple[int | None, str]] = [
     (95, "Senior"),
     (None, "Lead / Principal"),
 ]
+
+SCORING_WEIGHTS: dict[str, float] = {
+    "technical_skills": 0.35,
+    "experience": 0.20,
+    "projects": 0.15,
+    "education": 0.10,
+    "certifications": 0.05,
+    "responsibilities": 0.15,
+}
+
+COMPONENT_LABELS: dict[str, str] = {
+    "technical_skills": "Technical skills",
+    "experience": "Experience",
+    "projects": "Project relevance",
+    "education": "Education",
+    "certifications": "Certifications",
+    "responsibilities": "Responsibilities",
+}
+
+FIT_LABEL_BANDS: list[tuple[int, str]] = [
+    (80, "Good match"),
+    (60, "Moderate match"),
+    (40, "Weak match"),
+    (0, "Poor match"),
+]
+
+PARTIAL_CREDIT = 0.5
+MANDATORY_SHARE = 0.75

@@ -3,7 +3,8 @@
 LLM-assisted job fit analysis. Compares a candidate's resume against a job
 description using a local LLM (Ollama) and returns structured JSON at every step.
 
-Currently implements **Module 1 (V1): Resume Intelligence** and **Module 2 (V1): Job Description Intelligence**.
+Currently implements **Module 1 (V1): Resume Intelligence**, **Module 2 (V1): Job
+Description Intelligence** and **Module 3 (V1): Job Fit Scoring Engine**.
 
 ## Module 1 — Resume Intelligence
 
@@ -83,6 +84,50 @@ Paste a job description → local LLM → validated JSON (`models/job_schema.py`
   scoring.
 - See `sample_data/sample_job_description.txt` for the sample posting.
 
+## Module 3 — Job Fit Scoring Engine
+
+`ResumeProfile` + `JobDescription` → deterministic weighted score, pure Python,
+no LLM involved in the arithmetic:
+
+| Component | Weight |
+| --- | --- |
+| Technical skills match | 35% |
+| Experience match | 20% |
+| Project relevance | 15% |
+| Education match | 10% |
+| Certifications | 5% |
+| Responsibilities match | 15% |
+
+- Skill matching (`core/skill_matcher.py`) is exact-match after normalisation
+  plus a small alias map (`k8s` → Kubernetes); partial matches (token overlap
+  or safe substring, e.g. `Terraform CLI` vs Terraform) earn 0.5 credit.
+- Mandatory requirements carry 75% of their component's weight when preferred
+  ones are also present.
+- Empty JD categories (e.g. `certifications: []`) are marked *inactive* and
+  their weight is re-normalised across the active categories, so unspecified
+  JD sections do not distort the score. Resume-side emptiness (no projects,
+  no certifications) still scores 0 inside its active weight.
+- Overall result: `overall_score` 0–100 with a fit label
+  (≥80 Good match, ≥60 Moderate, ≥40 Weak, else Poor), plus per-component
+  `raw_score`, `effective_weight`, `weighted_points` and the matched /
+  partial / missing lists Module 4 will explain.
+
+```json
+{
+  "overall_score": 80.0,
+  "fit_label": "Good match",
+  "weights_renormalised": false,
+  "components": [
+    {"component": "technical_skills", "label": "Technical skills", "weight": 0.35, "effective_weight": 0.35, "active": true, "raw_score": 0.9, "weighted_points": 31.5},
+    {"component": "experience", "label": "Experience", "weight": 0.2, "effective_weight": 0.2, "active": true, "raw_score": 0.7, "weighted_points": 14.0},
+    {"component": "projects", "label": "Project relevance", "weight": 0.15, "effective_weight": 0.15, "active": true, "raw_score": 0.85, "weighted_points": 12.75},
+    {"component": "education", "label": "Education", "weight": 0.1, "effective_weight": 0.1, "active": true, "raw_score": 1.0, "weighted_points": 10.0},
+    {"component": "certifications", "label": "Certifications", "weight": 0.05, "effective_weight": 0.05, "active": true, "raw_score": 0.4, "weighted_points": 2.0},
+    {"component": "responsibilities", "label": "Responsibilities", "weight": 0.15, "effective_weight": 0.15, "active": true, "raw_score": 0.65, "weighted_points": 9.75}
+  ]
+}
+```
+
 ## Setup
 
 ```bash
@@ -123,6 +168,8 @@ app.py                     Streamlit upload UI (tabs: resume / job description)
 config/settings.py         env-overridable settings
 core/resume_parser.py      pipeline: extract → LLM → validate → post-process
 core/jd_parser.py          Module 2 pipeline: validate → LLM → validate → warnings
+core/scoring_engine.py     Module 3 deterministic weighted scoring
+core/skill_matcher.py      exact/alias/partial skill matching for scoring
 core/llm_service.py        Ollama JSON-mode client, repair + retry
 prompts/                   LLM prompt templates
 models/                    pydantic schemas (resume/job/analysis)

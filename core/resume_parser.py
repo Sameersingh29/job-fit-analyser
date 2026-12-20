@@ -27,6 +27,7 @@ __all__ = [
     "extract_text",
     "parse_resume",
     "build_profile",
+    "total_experience_months",
     "estimate_experience_level",
     "detect_weak_or_missing_sections",
     "parse_date_token",
@@ -150,6 +151,23 @@ def _entry_months(entry: ExperienceEntry, reference: date) -> int | None:
         return 1
     months = (end_date.year - start[0]) * 12 + (end_date.month - start[1]) + 1
     return max(1, min(months, MAX_ENTRY_MONTHS))
+
+
+def total_experience_months(
+    experience: list[ExperienceEntry], reference_date: date | None = None
+) -> float:
+    """Sum dated month spans across experience entries (internships included).
+
+    Entries without a parseable start date contribute nothing. Used by the
+    Module 3 scoring engine for the experience component.
+    """
+    reference = reference_date or date.today()
+    months = [
+        value
+        for value in (_entry_months(entry, reference) for entry in experience or [])
+        if value is not None
+    ]
+    return float(sum(months))
 
 
 def estimate_experience_level(experience: list[ExperienceEntry], reference_date: date | None = None) -> str:
