@@ -208,28 +208,79 @@ mandatory skills), and the fixed disclaimer:
 
 ## Setup
 
+### Prerequisites
+
+- Python 3.10+ (developed on 3.12)
+- [Ollama](https://ollama.com) installed locally
+
+### Install and run
+
 ```bash
+# 1. Get the code and enter it
+git clone https://github.com/Sameersingh29/job-fit-analyser.git
+cd job-fit-analyser
+
+# 2. Create and activate a virtual environment
+python3 -m venv .venv
+source .venv/bin/activate              # Windows: .venv\Scripts\activate
+
+# 3. Install the dependencies
 pip install -r requirements.txt
 
-# Ollama
+# 4. Start Ollama (skip if it already runs as a service)
 ollama serve
-ollama create job-fit-model -f Modelfile        # base model: qwen3.5:2b
-# or point at any pulled model:
-export OLLAMA_MODEL=qwen3.5:2b
-```
 
-Run the UI:
+# 5. Pull the base model
+ollama pull qwen3.5:2b
 
-```bash
+# 6. Create the tuned model the app expects by default (name: job-fit-model)
+ollama create job-fit-model -f Modelfile
+#    …or skip this and point the app at the raw model instead:
+#    export OLLAMA_MODEL=qwen3.5:2b
+
+# 7. Launch the UI (opens http://localhost:8501)
 streamlit run app.py
 ```
 
-Configuration lives in `config/settings.py` and is overridden by env vars:
-`OLLAMA_HOST`, `OLLAMA_MODEL`, `LLM_TEMPERATURE`, `LLM_TIMEOUT_SECONDS`,
-`LLM_MAX_TOKENS`, `LLM_THINK`, `MAX_EXTRACTION_ATTEMPTS`, `MIN_RESUME_WORDS`,
-`MIN_JD_WORDS`.
+### Using the app
+
+| Tab | What it does |
+| --- | --- |
+| Resume Intelligence | Upload a PDF/DOCX resume → structured resume JSON |
+| Job Description Intelligence | Paste a job posting → structured JD JSON |
+| Job Fit Score | Resume + JD → weighted score, skill gaps and the apply/no-apply recommendation |
+| Resume Improvement | Resume + JD → grounded bullet rewrites, missing keywords, section order |
+
+Try it end to end with `sample_data/sample_resume.pdf` and
+`sample_data/sample_job_description.txt`. Everything runs against your local
+Ollama instance; no data leaves your machine.
+
+## Configuration
+
+Values live in `config/settings.py` and can be overridden with environment
+variables:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OLLAMA_HOST` | `http://localhost:11434` | Ollama endpoint |
+| `OLLAMA_MODEL` | `job-fit-model` | Model used for all extraction |
+| `LLM_TEMPERATURE` | `0.1` | Sampling temperature |
+| `LLM_TIMEOUT_SECONDS` | `240` | Per-call timeout |
+| `LLM_MAX_TOKENS` | `2048` | Maximum output tokens |
+| `LLM_THINK` | `false` | Thinking mode for reasoning models |
+| `MAX_EXTRACTION_ATTEMPTS` | `3` | JSON repair retries per extraction |
+| `MIN_RESUME_WORDS` | `80` | Resume too-short threshold |
+| `MIN_JD_WORDS` | `30` | Job description too-short threshold |
+| `MAX_PROJECT_HIGHLIGHTS` | `3` | Projects suggested in Module 5 |
+| `WEAK_BULLET_MAX_WORDS` | `8` | Unquantified lines at/below this count are weak-bullet candidates |
+| `MAX_WEAK_CANDIDATES` | `8` | Cap on weak bullet candidates |
+| `MAX_ACHIEVEMENT_OPPORTUNITIES` | `6` | Cap on metric-hint suggestions |
+
 Thinking mode is disabled by default (`LLM_THINK=false`) so the small model
-spends its token budget on the JSON answer instead of reasoning.
+spends its token budget on the JSON answer instead of reasoning. Scoring
+weights, fit labels and recommendation cutoffs are plain constants in the same
+file (`SCORING_WEIGHTS`, `FIT_LABEL_BANDS`, `RECOMMENDATION_BANDS`); the
+skill-family and learning-category knowledge base is `core/skill_knowledge.py`.
 
 ## Tests
 
@@ -237,12 +288,26 @@ spends its token budget on the JSON answer instead of reasoning.
 python3 -m pytest tests/ -v
 ```
 
-No Ollama server required — LLM calls are mocked.
+No Ollama server required — all LLM calls are mocked. The suite covers schema
+coercion, deterministic scoring/matching/gap logic, the Module 5 grounding
+guardrail and the mocked LLM retry/error paths.
+
+## Troubleshooting
+
+- **"Cannot reach Ollama"** — start it with `ollama serve` (or the desktop
+  app) and check that `curl http://localhost:11434` responds.
+- **"model not found"** — run `ollama create job-fit-model -f Modelfile`, or
+  point at a pulled model with `export OLLAMA_MODEL=qwen3.5:2b`.
+- **Slow first answer** — the model loads into memory on the first call;
+  subsequent calls are faster.
+- **Invalid JSON errors after several retries** — the local model may be too
+  small for a very long posting; try `LLM_MAX_TOKENS=4096` or a larger model.
 
 ## Layout
 
 ```
-app.py                     Streamlit upload UI (tabs: resume / job description)
+app.py                     Streamlit UI (tabs: Resume / Job Description / Job Fit Score / Resume Improvement)
+Modelfile                  Ollama model definition (temperature, context size)
 config/settings.py         env-overridable settings
 core/resume_parser.py      pipeline: extract → LLM → validate → post-process
 core/jd_parser.py          Module 2 pipeline: validate → LLM → validate → warnings
