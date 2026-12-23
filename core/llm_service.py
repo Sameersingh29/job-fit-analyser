@@ -125,6 +125,7 @@ def _chat(messages: list[dict]) -> str:
             messages=messages,
             format="json",
             options=options,
+            keep_alive=settings.OLLAMA_KEEP_ALIVE,
             **kwargs,
         )
     except TypeError:
@@ -133,6 +134,7 @@ def _chat(messages: list[dict]) -> str:
             messages=messages,
             format="json",
             options=options,
+            keep_alive=settings.OLLAMA_KEEP_ALIVE,
         )
     message = getattr(response, "message", None)
     content = getattr(message, "content", None)

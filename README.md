@@ -270,8 +270,9 @@ variables:
 | --- | --- | --- |
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama endpoint |
 | `OLLAMA_MODEL` | `job-fit-model` | Model used for all extraction |
+| `OLLAMA_KEEP_ALIVE` | `-1` | Keep the model loaded in memory (never unload) |
 | `LLM_TEMPERATURE` | `0.1` | Sampling temperature |
-| `LLM_TIMEOUT_SECONDS` | `240` | Per-call timeout |
+| `LLM_TIMEOUT_SECONDS` | `600` | Per-call timeout |
 | `LLM_MAX_TOKENS` | `2048` | Maximum output tokens |
 | `LLM_THINK` | `false` | Thinking mode for reasoning models |
 | `MAX_EXTRACTION_ATTEMPTS` | `3` | JSON repair retries per extraction |
