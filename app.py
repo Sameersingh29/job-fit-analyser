@@ -38,6 +38,9 @@ _STEP_KEYS = {
 
 _INPUT_KEYS = ("resume_upload", "jd_text")
 
+_TAB_STATE_KEY = "step_tabs"
+_SELECTED_STEP_KEY = "selected_step"
+
 _TICK_SECONDS = 0.2
 _JUMP_RATE = 0.35
 _CREEP_RATE = 0.0006
@@ -219,14 +222,13 @@ def render_resume_step() -> None:
         caption.empty()
 
     _store_step(1, resume_profile=profile, resume_text=resume_text, resume_filename=uploaded.name)
-    st.success("✅ Step 1 complete — resume analysed and saved.")
-    render_results(profile)
-    st.caption("➡️ Continue with **Step 2: Job Description Intelligence**.")
+    st.rerun()
 
 
 def _requirement_line(item) -> str:
     importance = " *(preferred)*" if item.importance == "preferred" else ""
-    return f"- **{item.skill or item.name}**{importance}"
+    label = getattr(item, "skill", None) or getattr(item, "name", None)
+    return f"- **{label or '—'}**{importance}"
 
 
 def render_jd_results(jd) -> None:
@@ -334,9 +336,7 @@ def render_jd_step() -> None:
         caption.empty()
 
     _store_step(2, job_description=jd)
-    st.success("✅ Step 2 complete — job description analysed and saved.")
-    render_jd_results(jd)
-    st.caption("➡️ Continue with **Step 3: Job Fit Score**.")
+    st.rerun()
 
 
 def render_fit_results(analysis) -> None:
@@ -506,11 +506,7 @@ def render_fit_step() -> None:
         caption.empty()
 
     _store_step(3, fit_analysis=analysis, gap_report=gaps, recommendation=recommendation)
-    st.success("✅ Step 3 complete — job fit scored and saved.")
-    render_recommendation(recommendation)
-    render_fit_results(analysis)
-    render_gap_results(gaps)
-    st.caption("➡️ Continue with **Step 4: Resume Improvement**.")
+    st.rerun()
 
 
 def render_improvement_results(report) -> None:
@@ -621,9 +617,7 @@ def render_improvement_step() -> None:
         caption.empty()
 
     _store_step(4, improvement_report=report)
-    st.success("✅ Step 4 complete — improvement suggestions saved. The full sequence is finished.")
-    render_improvement_results(report)
-    st.caption("🔄 Start a new analysis with **Start over** in the sidebar.")
+    st.rerun()
 
 
 def _render_sidebar() -> None:
@@ -649,16 +643,28 @@ def _tab_label(number: int, title: str) -> str:
     return f"{number}. {title} {mark}"
 
 
+def _on_tab_change() -> None:
+    """Record which tab the user switched to (labels carry the step number)."""
+    label = st.session_state[_TAB_STATE_KEY]
+    st.session_state[_SELECTED_STEP_KEY] = int(label.split(".", 1)[0])
+
+
 def main() -> None:
     st.set_page_config(page_title="Job Fit Analyser", page_icon="📄", layout="wide")
     st.title("Job Fit Analyser")
     _render_sidebar()
 
-    tabs = st.tabs([_tab_label(number, title) for number, title in enumerate(_STEPS, start=1)])
+    labels = [_tab_label(number, title) for number, title in enumerate(_STEPS, start=1)]
+    selected = st.session_state.get(_SELECTED_STEP_KEY, 1)
+    # Tab labels change whenever a step completes (the emoji marks update), so
+    # keep the tabs widget's stored selection aligned with the step the user is
+    # on; otherwise a changed label resets the view back to the first tab.
+    st.session_state[_TAB_STATE_KEY] = labels[selected - 1]
+    tabs = st.tabs(labels, key=_TAB_STATE_KEY, on_change=_on_tab_change)
+
     renderers = (render_resume_step, render_jd_step, render_fit_step, render_improvement_step)
-    for tab, renderer in zip(tabs, renderers):
-        with tab:
-            renderer()
+    with tabs[selected - 1]:
+        renderers[selected - 1]()
 
 
 if __name__ in {"__main__", "__page__"}:
