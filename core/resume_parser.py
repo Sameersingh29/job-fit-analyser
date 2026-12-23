@@ -11,6 +11,7 @@ evidence, which keeps both testable without a live model.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import date
 
 import docx
@@ -232,16 +233,30 @@ def build_profile(raw: dict) -> ResumeProfile:
     return profile
 
 
-def parse_resume_with_text(source, filename: str | None = None) -> tuple[ResumeProfile, str]:
+def parse_resume_with_text(
+    source,
+    filename: str | None = None,
+    progress: Callable[[float, str], None] | None = None,
+) -> tuple[ResumeProfile, str]:
     """Module 1 pipeline that also returns the extracted resume text.
 
     Module 5 needs the raw text for line-level suggestion analysis; this
-    avoids extracting the document twice.
+    avoids extracting the document twice. ``progress`` optionally receives
+    ``(fraction, label)`` updates at each real pipeline stage boundary.
     """
     name = filename or getattr(source, "name", "") or "resume"
+
+    def report(fraction: float, label: str) -> None:
+        if progress is not None:
+            progress(fraction, label)
+
+    report(0.05, "Extracting text from the resume file…")
     resume_text = extract_text(source, name)
+    report(0.15, "Analysing the resume with the local LLM (this can take a couple of minutes)…")
     raw = llm_service.extract_resume_profile(resume_text)
+    report(0.85, "LLM analysis finished — validating the extracted profile…")
     profile = build_profile(raw)
+    report(0.95, "Checking for weak or missing sections…")
     profile.weak_or_missing_sections = detect_weak_or_missing_sections(profile, resume_text)
     return profile, resume_text
 

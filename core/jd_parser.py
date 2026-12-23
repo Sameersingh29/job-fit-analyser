@@ -12,6 +12,7 @@ without a live model.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from config import settings
 from core import llm_service
@@ -117,10 +118,25 @@ def build_job_description(raw: dict) -> JobDescription:
     return JobDescription.model_validate(raw)
 
 
-def parse_job_description(text: str | None) -> JobDescription:
-    """Full Module 2 pipeline: pasted text -> LLM -> validated JobDescription."""
+def parse_job_description(
+    text: str | None,
+    progress: Callable[[float, str], None] | None = None,
+) -> JobDescription:
+    """Full Module 2 pipeline: pasted text -> LLM -> validated JobDescription.
+
+    ``progress`` optionally receives ``(fraction, label)`` updates at each
+    real pipeline stage boundary.
+    """
+
+    def report(fraction: float, label: str) -> None:
+        if progress is not None:
+            progress(fraction, label)
+
     jd_text = validate_job_description_text(text)
+    report(0.10, "Job description validated — analysing it with the local LLM (this can take a couple of minutes)…")
     raw = llm_service.extract_job_requirements(jd_text)
+    report(0.88, "LLM analysis finished — validating the extracted requirements…")
     jd = build_job_description(raw)
+    report(0.96, "Computing extraction warnings…")
     jd.extraction_warnings = build_extraction_warnings(jd, jd_text)
     return jd

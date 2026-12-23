@@ -1,6 +1,21 @@
-"""Streamlit UI for Module 1 (Resume Intelligence) and Module 2 (Job Description Intelligence)."""
+"""Streamlit UI for the Job Fit Analyser: a four-step sequential analysis wizard.
+
+Step 1 (Module 1) Resume Intelligence: resume file -> structured resume JSON.
+Step 2 (Module 2) Job Description Intelligence: pasted posting -> structured JD JSON.
+Step 3 (Modules 3, 4 & 7) Job Fit Score: weighted score, skill gaps, application recommendation.
+Step 4 (Module 5) Resume Improvement: grounded, job-tailored improvement suggestions.
+
+Parsed results are kept in st.session_state and reused by later steps, so the
+resume and job description are never uploaded or analysed twice. Each step is
+locked until the previous one is complete, every LLM stage shows a live
+progress bar and a completion message, and the sidebar offers a restart that
+abandons the current sequence and starts a fresh one.
+"""
 
 from __future__ import annotations
+
+import threading
+import time
 
 import streamlit as st
 
@@ -11,6 +26,98 @@ from core.llm_service import LLMError
 from core.recommendation_engine import recommend_application
 from core.resume_parser import ResumeParserError, parse_resume_with_text
 from core.scoring_engine import score_resume_against_job
+
+_STEPS = ["Resume Intelligence", "Job Description Intelligence", "Job Fit Score", "Resume Improvement"]
+
+_STEP_KEYS = {
+    1: ("resume_profile", "resume_text", "resume_filename"),
+    2: ("job_description",),
+    3: ("fit_analysis", "gap_report", "recommendation"),
+    4: ("improvement_report",),
+}
+
+_INPUT_KEYS = ("resume_upload", "jd_text")
+
+_TICK_SECONDS = 0.2
+_JUMP_RATE = 0.35
+_CREEP_RATE = 0.0006
+_CREEP_SPAN = 0.5
+_FINAL_CAP = 0.92
+
+
+def _analysis_state() -> dict:
+    if "analysis" not in st.session_state:
+        st.session_state["analysis"] = {}
+    return st.session_state["analysis"]
+
+
+def _step_complete(step: int) -> bool:
+    state = _analysis_state()
+    return all(state.get(key) is not None for key in _STEP_KEYS[step])
+
+
+def _store_step(step: int, **values) -> None:
+    """Save a step's results and discard any now-stale downstream results."""
+    state = _analysis_state()
+    state.update(values)
+    for later in range(step + 1, len(_STEPS) + 1):
+        for key in _STEP_KEYS[later]:
+            state.pop(key, None)
+
+
+def restart_sequence() -> None:
+    """Abandon the current sequence: clear all results and saved inputs."""
+    st.session_state["analysis"] = {}
+    for key in _INPUT_KEYS:
+        st.session_state.pop(key, None)
+
+
+def _render_locked(step: int) -> None:
+    st.info(f"🔒 **Step {step} is locked.** Complete **Step {step - 1}: {_STEPS[step - 2]}** first.")
+
+
+def _run_with_progress(work, bar, caption, initial_label: str):
+    """Run ``work(on_progress)`` on a worker thread while animating the bar.
+
+    ``on_progress(fraction, label)`` marks a real pipeline stage boundary: the
+    bar moves to the fraction quickly, then creeps forward slowly while the
+    current stage runs, never overtaking the next real milestone.
+    """
+    shared = {"anchor": 0.0, "label": initial_label, "error": None, "result": None, "done": False}
+
+    def on_progress(fraction: float, label: str) -> None:
+        shared["anchor"] = max(shared["anchor"], min(float(fraction), 1.0))
+        shared["label"] = label
+
+    def runner() -> None:
+        try:
+            shared["result"] = work(on_progress)
+        except Exception as error:
+            shared["error"] = error
+        finally:
+            shared["done"] = True
+
+    threading.Thread(target=runner, daemon=True).start()
+
+    shown = 0.02
+    bar.progress(shown)
+    caption.markdown(f"*{shared['label']}*")
+    while not shared["done"]:
+        time.sleep(_TICK_SECONDS)
+        anchor = shared["anchor"]
+        if shown < anchor:
+            shown = min(anchor, shown + (anchor - shown) * _JUMP_RATE)
+        else:
+            creep_cap = min(anchor + _CREEP_SPAN, _FINAL_CAP)
+            if creep_cap > shown:
+                shown = min(shown + _CREEP_RATE, creep_cap)
+        bar.progress(shown)
+        caption.markdown(f"*{shared['label']}*")
+
+    bar.progress(1.0)
+    if shared["error"] is not None:
+        raise shared["error"]
+    return shared["result"]
 
 
 def render_results(profile) -> None:
@@ -68,10 +175,22 @@ def render_results(profile) -> None:
         st.json(profile.model_dump())
 
 
-def render_resume_module() -> None:
-    st.caption("Module 1 — Resume Intelligence: turn a resume (PDF/DOCX) into structured JSON.")
+def _render_resume_completed() -> None:
+    state = _analysis_state()
+    st.success(f"✅ Step 1 complete — resume **{state.get('resume_filename', 'resume')}** analysed and saved.")
+    with st.expander("View resume analysis results"):
+        render_results(state["resume_profile"])
+    st.caption("➡️ Continue with **Step 2: Job Description Intelligence**.")
 
-    uploaded = st.file_uploader("Upload a resume", type=["pdf", "docx"])
+
+def render_resume_step() -> None:
+    if _step_complete(1):
+        _render_resume_completed()
+        return
+
+    st.caption("Step 1 of 4 — Module 1, Resume Intelligence: turn a resume (PDF/DOCX) into structured JSON.")
+
+    uploaded = st.file_uploader("Upload a resume", type=["pdf", "docx"], key="resume_upload")
     if uploaded is None:
         st.info("Upload a PDF or DOCX resume to begin.")
         return
@@ -82,15 +201,27 @@ def render_resume_module() -> None:
         st.info("Click **Analyse resume** to run the pipeline.")
         return
 
+    bar = st.progress(0.0)
+    caption = st.empty()
+    uploaded.seek(0)
     try:
-        with st.spinner("Extracting text and analysing with the local LLM…"):
-            uploaded.seek(0)
-            profile, _ = parse_resume_with_text(uploaded, uploaded.name)
+        profile, resume_text = _run_with_progress(
+            lambda on_progress: parse_resume_with_text(uploaded, uploaded.name, progress=on_progress),
+            bar,
+            caption,
+            "Preparing the resume analysis…",
+        )
     except (ResumeParserError, LLMError) as error:
         st.error(str(error))
         return
+    finally:
+        bar.empty()
+        caption.empty()
 
+    _store_step(1, resume_profile=profile, resume_text=resume_text, resume_filename=uploaded.name)
+    st.success("✅ Step 1 complete — resume analysed and saved.")
     render_results(profile)
+    st.caption("➡️ Continue with **Step 2: Job Description Intelligence**.")
 
 
 def _requirement_line(item) -> str:
@@ -158,27 +289,54 @@ def render_jd_results(jd) -> None:
         st.json(jd.model_dump())
 
 
-def render_jd_module() -> None:
-    st.caption("Module 2 — Job Description Intelligence: paste a posting, get structured JSON.")
+def _render_jd_completed() -> None:
+    st.success("✅ Step 2 complete — job description analysed and saved.")
+    with st.expander("View job description results"):
+        render_jd_results(_analysis_state()["job_description"])
+    st.caption("➡️ Continue with **Step 3: Job Fit Score**.")
+
+
+def render_jd_step() -> None:
+    if _step_complete(2):
+        _render_jd_completed()
+        return
+    if not _step_complete(1):
+        _render_locked(2)
+        return
+
+    st.caption("Step 2 of 4 — Module 2, Job Description Intelligence: paste a posting, get structured JSON.")
 
     jd_text = st.text_area(
         "Paste the job description",
         height=320,
+        key="jd_text",
         placeholder="Paste the full job description here…",
     )
 
     if not st.button("Analyse job description", type="primary"):
-        st.info("Click **Analyse job description** to run the pipeline.")
+        st.info("Paste the job description, then click **Analyse job description** to run the pipeline.")
         return
 
+    bar = st.progress(0.0)
+    caption = st.empty()
     try:
-        with st.spinner("Analysing the job description with the local LLM…"):
-            jd = parse_job_description(jd_text)
+        jd = _run_with_progress(
+            lambda on_progress: parse_job_description(jd_text, progress=on_progress),
+            bar,
+            caption,
+            "Validating the job description text…",
+        )
     except (JobDescriptionError, LLMError) as error:
         st.error(str(error))
         return
+    finally:
+        bar.empty()
+        caption.empty()
 
+    _store_step(2, job_description=jd)
+    st.success("✅ Step 2 complete — job description analysed and saved.")
     render_jd_results(jd)
+    st.caption("➡️ Continue with **Step 3: Job Fit Score**.")
 
 
 def render_fit_results(analysis) -> None:
@@ -273,39 +431,6 @@ def render_gap_results(report) -> None:
         st.json(report.model_dump())
 
 
-def render_fit_module() -> None:
-    st.caption("Modules 3, 4 & 7 — Job Fit Scoring, Skill Gap Analysis and Application Recommendation.")
-
-    left, right = st.columns(2)
-    with left:
-        uploaded = st.file_uploader("Upload a resume", type=["pdf", "docx"], key="fit_resume")
-    with right:
-        jd_text = st.text_area("Paste the job description", height=240, key="fit_jd")
-
-    if not st.button("Calculate job fit", type="primary"):
-        st.info("Upload a resume, paste a job description, then click **Calculate job fit**.")
-        return
-    if uploaded is None or not jd_text.strip():
-        st.error("Both a resume file and a job description are required.")
-        return
-
-    try:
-        with st.spinner("Parsing resume and job description, then scoring…"):
-            uploaded.seek(0)
-            profile = parse_resume(uploaded, uploaded.name)
-            jd = parse_job_description(jd_text)
-            analysis = score_resume_against_job(profile, jd)
-            gaps = analyse_skill_gaps(profile, jd)
-            recommendation = recommend_application(analysis, gap_report=gaps, profile=profile)
-    except (ResumeParserError, JobDescriptionError, LLMError) as error:
-        st.error(str(error))
-        return
-
-    render_recommendation(recommendation)
-    render_fit_results(analysis)
-    render_gap_results(gaps)
-
-
 def render_recommendation(recommendation) -> None:
     st.subheader("Application recommendation")
     if recommendation.band == "Strong match":
@@ -323,6 +448,69 @@ def render_recommendation(recommendation) -> None:
         for number, action in enumerate(recommendation.action_items, start=1):
             st.write(f"{number}. {action}")
     st.caption(recommendation.disclaimer)
+
+
+def _render_fit_completed() -> None:
+    state = _analysis_state()
+    st.success("✅ Step 3 complete — job fit scored and saved.")
+    render_recommendation(state["recommendation"])
+    with st.expander("View detailed fit score"):
+        render_fit_results(state["fit_analysis"])
+    with st.expander("View skill gap analysis"):
+        render_gap_results(state["gap_report"])
+    st.caption("➡️ Continue with **Step 4: Resume Improvement**.")
+
+
+def render_fit_step() -> None:
+    if _step_complete(3):
+        _render_fit_completed()
+        return
+    if not _step_complete(2):
+        _render_locked(3)
+        return
+
+    st.caption(
+        "Step 3 of 4 — Modules 3, 4 & 7: weighted fit score, skill gap analysis "
+        "and the application recommendation."
+    )
+    state = _analysis_state()
+    st.write(
+        f"Using the resume from Step 1 (**{state.get('resume_filename', 'resume')}**) "
+        "and the job description from Step 2 — no re-uploading needed."
+    )
+
+    if not st.button("Calculate job fit", type="primary"):
+        st.info("Click **Calculate job fit** to score the resume against the job description.")
+        return
+
+    profile = state["resume_profile"]
+    jd = state["job_description"]
+
+    def score_pipeline(on_progress):
+        on_progress(0.15, "Scoring the job fit…")
+        analysis = score_resume_against_job(profile, jd)
+        on_progress(0.55, "Analysing skill gaps…")
+        gaps = analyse_skill_gaps(profile, jd)
+        on_progress(0.90, "Building the application recommendation…")
+        recommendation = recommend_application(analysis, gap_report=gaps, profile=profile)
+        return analysis, gaps, recommendation
+
+    bar = st.progress(0.0)
+    caption = st.empty()
+    try:
+        analysis, gaps, recommendation = _run_with_progress(
+            score_pipeline, bar, caption, "Preparing the job fit scoring…"
+        )
+    finally:
+        bar.empty()
+        caption.empty()
+
+    _store_step(3, fit_analysis=analysis, gap_report=gaps, recommendation=recommendation)
+    st.success("✅ Step 3 complete — job fit scored and saved.")
+    render_recommendation(recommendation)
+    render_fit_results(analysis)
+    render_gap_results(gaps)
+    st.caption("➡️ Continue with **Step 4: Resume Improvement**.")
 
 
 def render_improvement_results(report) -> None:
@@ -384,51 +572,93 @@ def render_improvement_results(report) -> None:
         st.json(report.model_dump())
 
 
-def render_improvement_module() -> None:
-    st.caption("Module 5 — Resume Improvement Suggestions: grounded, job-tailored improvements.")
+def _render_improvement_completed() -> None:
+    st.success("✅ Step 4 complete — improvement suggestions saved. The full sequence is finished.")
+    with st.expander("View improvement suggestions"):
+        render_improvement_results(_analysis_state()["improvement_report"])
+    st.caption("🔄 Start a new analysis with **Start over** in the sidebar.")
 
-    left, right = st.columns(2)
-    with left:
-        uploaded = st.file_uploader("Upload a resume", type=["pdf", "docx"], key="improve_resume")
-    with right:
-        jd_text = st.text_area("Paste the job description", height=240, key="improve_jd")
+
+def render_improvement_step() -> None:
+    if _step_complete(4):
+        _render_improvement_completed()
+        return
+    if not _step_complete(3):
+        _render_locked(4)
+        return
+
+    st.caption("Step 4 of 4 — Module 5, Resume Improvement Suggestions: grounded, job-tailored improvements.")
+    state = _analysis_state()
+    st.write(
+        f"Using the resume from Step 1 (**{state.get('resume_filename', 'resume')}**), "
+        "the job description from Step 2 and the skill gap report from Step 3."
+    )
 
     if not st.button("Suggest improvements", type="primary"):
-        st.info("Upload a resume, paste a job description, then click **Suggest improvements**.")
-        return
-    if uploaded is None or not jd_text.strip():
-        st.error("Both a resume file and a job description are required.")
+        st.info("Click **Suggest improvements** to draft the suggestions.")
         return
 
+    bar = st.progress(0.0)
+    caption = st.empty()
     try:
-        with st.spinner("Parsing resume and job description, then drafting suggestions…"):
-            uploaded.seek(0)
-            profile, resume_text = parse_resume_with_text(uploaded, uploaded.name)
-            jd = parse_job_description(jd_text)
-            gap_report = analyse_skill_gaps(profile, jd)
-            report = suggest_resume_improvements(resume_text, profile, jd, gap_report)
+        report = _run_with_progress(
+            lambda on_progress: suggest_resume_improvements(
+                state["resume_text"],
+                state["resume_profile"],
+                state["job_description"],
+                state["gap_report"],
+                progress=on_progress,
+            ),
+            bar,
+            caption,
+            "Preparing the improvement analysis…",
+        )
     except (ResumeParserError, JobDescriptionError, LLMError) as error:
         st.error(str(error))
         return
+    finally:
+        bar.empty()
+        caption.empty()
 
+    _store_step(4, improvement_report=report)
+    st.success("✅ Step 4 complete — improvement suggestions saved. The full sequence is finished.")
     render_improvement_results(report)
+    st.caption("🔄 Start a new analysis with **Start over** in the sidebar.")
+
+
+def _render_sidebar() -> None:
+    with st.sidebar:
+        st.header("Analysis sequence")
+        done = sum(1 for step in range(1, len(_STEPS) + 1) if _step_complete(step))
+        st.progress(done / len(_STEPS))
+        st.caption(f"{done} of {len(_STEPS)} steps complete")
+        for number, title in enumerate(_STEPS, start=1):
+            mark = "✅" if _step_complete(number) else "⬜"
+            st.write(f"{mark} **Step {number}:** {title}")
+        st.button("Start over", on_click=restart_sequence, use_container_width=True)
+        st.caption("Restart abandons the current sequence and clears every saved result and input.")
+
+
+def _tab_label(number: int, title: str) -> str:
+    if _step_complete(number):
+        mark = "✅"
+    elif number == 1 or _step_complete(number - 1):
+        mark = "▶️"
+    else:
+        mark = "🔒"
+    return f"{number}. {title} {mark}"
 
 
 def main() -> None:
     st.set_page_config(page_title="Job Fit Analyser", page_icon="📄", layout="wide")
     st.title("Job Fit Analyser")
+    _render_sidebar()
 
-    resume_tab, jd_tab, fit_tab, improvement_tab = st.tabs(
-        ["Resume Intelligence", "Job Description Intelligence", "Job Fit Score", "Resume Improvement"]
-    )
-    with resume_tab:
-        render_resume_module()
-    with jd_tab:
-        render_jd_module()
-    with fit_tab:
-        render_fit_module()
-    with improvement_tab:
-        render_improvement_module()
+    tabs = st.tabs([_tab_label(number, title) for number, title in enumerate(_STEPS, start=1)])
+    renderers = (render_resume_step, render_jd_step, render_fit_step, render_improvement_step)
+    for tab, renderer in zip(tabs, renderers):
+        with tab:
+            renderer()
 
 
 if __name__ in {"__main__", "__page__"}:

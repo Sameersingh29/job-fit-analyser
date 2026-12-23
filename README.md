@@ -244,12 +244,18 @@ streamlit run app.py
 
 ### Using the app
 
-| Tab | What it does |
-| --- | --- |
-| Resume Intelligence | Upload a PDF/DOCX resume → structured resume JSON |
-| Job Description Intelligence | Paste a job posting → structured JD JSON |
-| Job Fit Score | Resume + JD → weighted score, skill gaps and the apply/no-apply recommendation |
-| Resume Improvement | Resume + JD → grounded bullet rewrites, missing keywords, section order |
+The UI is a **four-step sequential wizard** (one tab per step). Each step is
+locked until the previous one is complete, parsed results are reused by later
+steps (no re-uploading), LLM stages show a live progress bar with a completion
+message, and the sidebar tracks progress with a **Start over** button that
+abandons the current sequence and starts a fresh one.
+
+| Step | Tab | What it does |
+| --- | --- | --- |
+| 1 | Resume Intelligence | Upload a PDF/DOCX resume → structured resume JSON (saved for later steps) |
+| 2 | Job Description Intelligence | Paste a job posting → structured JD JSON (locked until Step 1) |
+| 3 | Job Fit Score | Uses Steps 1–2 → weighted score, skill gaps and the apply/no-apply recommendation |
+| 4 | Resume Improvement | Uses Steps 1–3 → grounded bullet rewrites, missing keywords, section order |
 
 Try it end to end with `sample_data/sample_resume.pdf` and
 `sample_data/sample_job_description.txt`. Everything runs against your local
@@ -306,7 +312,7 @@ guardrail and the mocked LLM retry/error paths.
 ## Layout
 
 ```
-app.py                     Streamlit UI (tabs: Resume / Job Description / Job Fit Score / Resume Improvement)
+app.py                     Streamlit UI (sequential wizard: Resume → Job Description → Job Fit Score → Resume Improvement)
 Modelfile                  Ollama model definition (temperature, context size)
 config/settings.py         env-overridable settings
 core/resume_parser.py      pipeline: extract → LLM → validate → post-process

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 
 from config import settings
 from core import llm_service, skill_matcher
@@ -349,12 +350,23 @@ def suggest_resume_improvements(
     profile: ResumeProfile,
     jd: JobDescription,
     gap_report: SkillGapReport,
+    progress: Callable[[float, str], None] | None = None,
 ) -> ImprovementReport:
-    """Full Module 5 pipeline: deterministic analysis + LLM suggestions + guardrail."""
+    """Full Module 5 pipeline: deterministic analysis + LLM suggestions + guardrail.
+
+    ``progress`` optionally receives ``(fraction, label)`` updates at each
+    real pipeline stage boundary.
+    """
+
+    def report(fraction: float, label: str) -> None:
+        if progress is not None:
+            progress(fraction, label)
+
     lines = _lines(resume_text)
     sections = detect_sections(resume_text)
     headers = {index for index, _ in sections}
     weak_candidates = find_weak_bullet_candidates(lines, sections, headers)
+    report(0.15, "Deterministic analysis finished — drafting suggestions with the local LLM (this can take a couple of minutes)…")
     raw = llm_service.extract_improvement_suggestions(
         resume_text,
         json.dumps(profile.model_dump(), indent=2),
@@ -362,4 +374,5 @@ def suggest_resume_improvements(
         json.dumps(gap_report.model_dump(), indent=2),
         "\n".join(f"- {candidate}" for candidate in weak_candidates) or "(none)",
     )
+    report(0.90, "LLM suggestions finished — applying the grounding guardrail…")
     return build_improvement_report(profile, jd, resume_text, gap_report, raw)
